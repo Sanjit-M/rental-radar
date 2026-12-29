@@ -1,5 +1,8 @@
 # Local Persistent Playwright Browser Session for Facebook Ingestion
 
+## Status
+Partially superseded by the Go CDP scraper (`cmd/radar-scraper`, `internal/browser/cdp.go`, `.github/workflows/scraper.yml`) for automated scraping runs. The Playwright scripts (`pnpm auth` / `pnpm auth:export`) remain available for interactive Facebook session bootstrapping.
+
 ## Context
 Meta has deprecated personal user Graph API access for Facebook Groups, and automated programmatic login scripts that enter usernames and passwords trigger aggressive anti-bot checkpoints, CAPTCHAs, and account suspensions.
 

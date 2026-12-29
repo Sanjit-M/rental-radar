@@ -1,108 +1,45 @@
-# Rental Radar v2
+# Rental Radar
 
-Rental Radar is an automated rental post aggregator, cross-group deduplicator, and weekday peak scooter commute scoring platform tailored for engineers and professionals working at Prestige Tech Park (PTP), Kadubeesanahalli, and surrounding Bangalore tech corridors.
+Rental Radar is an automated rental listing aggregator, cross-group deduplicator, and weekday peak scooter commute scoring platform for Prestige Tech Park (PTP), Kadubeesanahalli, and surrounding Bangalore tech corridors.
+
+See [`CONTEXT.md`](./CONTEXT.md) for the domain glossary and [`AGENTS.md`](./AGENTS.md) for quick developer and agent commands.
 
 ---
 
 ## 1. System Architecture
 
-Rental Radar is structured as a full-stack, edge-compatible application built with TypeScript:
-
-- **Core Invariant (Zero Synthetic Data Policy)**: The database and ingestion pipeline strictly and exclusively process authentic listings scraped from real sources. Synthetic seed listings, mock records, and placeholder datasets are permanently forbidden across all environments (local, CI, and production). Any record violating authentic origin (e.g. `seed_` identifiers) is rejected at the repository boundary.
-- **Backend Edge API**: Hono web framework running on the Vercel Edge Runtime (`api/index.ts`) for sub-15ms serverless responses globally, with parity Node.js server support (`src/server/index.ts`) for local development and scraping automation.
-- **Database Layer**: Dual-mode SQLite and LibSQL client (`@libsql/client`). Supports local embedded storage (`file:data/listings.db`) and Turso Cloud SQLite over HTTPS/WSS.
-- **Frontend Dashboard**: React 18 single-page application bundled with Vite 5 and styled with Tailwind CSS. Includes 2-way view toggling (Card Grid and High-Density Table).
-- **Intelligence Engines**:
-  - `src/domain/scorer/ratingEngine.ts`: Pure, deterministic 0–100 scoring engine balancing financial parameters, housing constraints, amenities, and commute times.
-  - `src/domain/parser/deduplicator.ts`: Multi-signal cross-group deduplication engine utilizing exact post IDs, contact numbers, author names, and Jaccard 3-gram text similarity.
-  - `src/domain/commute/router.ts`: Weekday peak scooter commute calculator modeling Kadubeesanahalli access routes and Panathur railway underpass bottlenecks.
+- **Core Invariant (Zero Synthetic Data Policy):** The database and ingestion pipeline strictly process authentic listings scraped from real sources. Synthetic seed listings, mock records, and placeholder datasets are forbidden across all environments.
+- **Backend Edge API:** Hono running on Vercel Edge Runtime (`api/index.ts`), wired with Effect service layers (`src/domain/services/RepositoryService.ts`, `ScorerService.ts`, `DeduplicatorService.ts`). Parity local Node.js server lives in `src/server/index.ts`.
+- **Database Layer:** Dual-mode SQLite / LibSQL via `@libsql/client` supporting local `file:data/listings.db` and Turso Cloud over HTTPS/WSS.
+- **Frontend Dashboard:** React 18 single-page application bundled with Vite 5 and Tailwind CSS (`src/client/`), with grid and table views, filters, drawers, and directory views.
+- **Scraper CLI (Go + CDP):** `cmd/radar-scraper/` and `internal/` (`browser/cdp.go`, `extractor`, `gazetteer`, `dedup`, `scorer`, `storage`) perform headless Chrome CDP scraping and Turso syncing. Scheduled 3x daily (09:00, 15:00, 21:00 IST) via `.github/workflows/scraper.yml`.
+- **Domain Engines (TypeScript):**
+  - `src/domain/scorer/ratingEngine.ts`: Deterministic 0-100 scoring engine evaluating rent, deposit ratio, brokerage, amenities, washroom, gender/bachelor compatibility, vegetarian restrictions, proximity, and peak commute.
+  - `src/domain/parser/deduplicator.ts`: Multi-signal cross-group deduplication using exact post IDs, contact phones, author names, and Jaccard 3-gram text similarity.
+  - `src/domain/commute/router.ts`: Weekday peak scooter commute calculator modeling Kadubeesanahalli direct access and Panathur railway underpass bottlenecks.
+  - `src/domain/bangalore/gazetteer.ts`: Locality and society coordinate resolution.
 
 ---
 
 ## 2. Key Features
 
-### 2.1 Streamlined Post Browsing & 2-Way View Switching
-- **Responsive 2-Way Switching**: Seamlessly toggle between Card Grid View and High-Density Table View across desktop and mobile screens.
-- **Direct Action Outreach**: One-click WhatsApp message initiation, direct phone calling links, and instant navigation to original Facebook posts.
-- **Score Badges & Modal Breakdown**: Real-time score badges categorizing deals (Unicorn, Great, Moderate, Low) with detailed point-by-point scoring modal inspection.
-
-### 2.2 Cross-Group Deduplication & Recency Filtering
-- **Multi-Signal Duplicate Detection**:
-  - Identical Facebook post IDs.
-  - Matching contact phone numbers combined with matching rent or society names.
-  - Matching author names combined with high post body text similarity (>0.70 Jaccard 3-gram similarity).
-  - High overall post body text similarity (>0.88 Jaccard 3-gram similarity).
-- **Provenance Badges**: Merged canonical listing cards display a "Seen in X groups" badge listing all source Facebook groups.
-- **7-Horizon Recency Filtering**: Filter listings across 7 time horizons on both server queries and client views:
-  - Past 1 Hour (`1h`)
-  - Past 3 Hours (`3h`)
-  - Past 6 Hours (`6h`)
-  - Past 12 Hours (`12h`)
-  - Past 24 Hours (`24h`)
-  - Past 7 Days (`7d`)
-  - All Time (`all`)
-
-### 2.3 Refined 0–100 Scoring Algorithm
-The rating engine computes an objective 0–100 score based on verified rental criteria:
-
-- **Base Score**: 50 points baseline.
-- **Rent Evaluation**:
-  - Rent <= 25,000 INR: +20 points
-  - Rent 25,001 – 30,000 INR: 0 points
-  - Rent > 30,000 INR: -20 points
-- **Brokerage Policy**:
-  - Zero Brokerage / Direct Owner: +15 points
-  - Broker Fee Applicable: -30 points (strict penalty)
-- **Security Deposit**:
-  - Deposit <= 50,000 INR: +10 points
-  - Deposit > 2.2x Monthly Rent: -15 points (high deposit ratio penalty)
-- **Gated Community & Amenities**:
-  - Gated Society: +15 points
-  - Swimming Pool: +15 points
-  - 100% Power Backup (DG): +10 points
-- **Washroom Configuration**:
-  - Attached / Dedicated Washroom: +10 points
-  - Shared / Non-Dedicated Washroom: -5 points
-- **Bachelor / Gender Compatibility**:
-  - Bachelor Male Allowed: +10 points
-  - Female Only / Gender Mismatch: -25 points
-- **Proximity & Commute**:
-  - Walking Distance / Distance <= 600m: +15 points (walking bonus)
-  - Direct Kadubeesanahalli Access (Panathur underpass bypass): +10 points
-  - Average Peak Commute <= 7 mins: +20 points
-  - Average Peak Commute 8–12 mins: +10 points
-  - Average Peak Commute 13–18 mins: -5 points
-  - Average Peak Commute > 18 mins: -25 points
-- **Furnishing**:
-  - Fully Furnished or Semi-Furnished: +5 points
-- **Vegetarian Restriction**:
-  - Strict Vegetarian-Only Requirement: -50 points penalty applied to final score
-- **Score Clamping & Rating Tiers**:
-  - Score bounded to [0, 100].
-  - 90–100: Unicorn Deal
-  - 75–89: Great Match
-  - 55–74: Moderate Match
-  - 0–54: Low Match
-
-### 2.4 Backend Database Pagination & Edge API
-- **SQL LIMIT & OFFSET**: Server-side pagination executing indexed database queries.
-- **Envelope Metadata**: Response includes `count`, `totalCount`, `page`, `limit`, `totalPages`, and `hasMore`.
-- **Sub-15ms Edge Latency**: Optimized queries running on Vercel Edge Runtime.
-- **Scrape Route Un-Gating**: Scrape trigger endpoints (`/api/scrape/trigger` and `/api/scrape/seed`) operate without passcode restrictions for automated workflows.
-- **Expandable Descriptions**: Clean click-to-expand UI interaction for post descriptions in cards.
+- **Post Browsing:** Switch between Card Grid and High-Density Table views with direct WhatsApp, phone, and Facebook post links, expandable descriptions, and score breakdown details.
+- **Cross-Group Deduplication & Recency Filtering:** Consolidates cross-posted listings across Facebook groups with provenance badges and filters across `1h`, `3h`, `6h`, `12h`, `24h`, `7d`, and `all` time windows.
+- **Server-Side Pagination & Edge API:** Indexed SQL `LIMIT` / `OFFSET` queries on `/api/listings` returning `count`, `totalCount`, `page`, `limit`, `totalPages`, and `hasMore`.
+- **0-100 Scoring Model:** Base 50 with weighted adjustments for rent, zero brokerage vs. broker fee, deposit ratio, gated society/pool/power backup, washroom type, bachelor/gender match, vegetarian-only penalty (`-50`), walking bonus, and weekday peak scooter commute brackets; clamped to `[0, 100]`.
 
 ---
 
 ## 3. Environment Variables
 
-Configure the following environment variables in `.env` (local) or Vercel Project Settings (cloud):
+Configure these in `.env` (local) or Vercel Project Settings (cloud):
 
-| Variable | Required | Description | Example |
-|---|---|---|---|
-| `TURSO_DATABASE_URL` | Optional (Local) / Required (Cloud) | LibSQL/Turso database connection URL. Defaults to `file:data/listings.db` locally. | `libsql://rental-radar-xxx.turso.io` or `https://...` |
-| `TURSO_AUTH_TOKEN` | Required if using Turso | JWT authentication token generated by Turso CLI. | `eyJhbGciOi...` |
-| `DASHBOARD_PASSCODE` | Optional | Admin passcode protecting listing status mutations. Scrape routes remain open. | `secret_passcode_123` |
-| `FB_SESSION_STORAGE` | Optional (Scraper) | Base64-encoded Playwright browser storage state for Facebook scraper automation. | `eyJjb29raWVzIjp...` |
+| Variable | Required | Description |
+|---|---|---|
+| `TURSO_DATABASE_URL` | Optional (local) / Required (cloud) | LibSQL/Turso URL. Defaults to `file:data/listings.db` locally. |
+| `TURSO_AUTH_TOKEN` | Required for Turso | JWT auth token generated by Turso CLI. |
+| `DASHBOARD_PASSCODE` | Optional | Optional passcode protecting listing status mutations. |
+| `FB_SESSION_STORAGE` | Optional (scraper) | Base64-encoded Facebook browser storage state used by scraper automation. |
 
 ---
 
@@ -111,93 +48,81 @@ Configure the following environment variables in `.env` (local) or Vercel Projec
 ### Prerequisites
 - Node.js >= 22.0.0
 - pnpm >= 9.0.0
+- Go >= 1.22 (for building and running `radar-scraper`)
 
-### Step 1: Clone and Install
+### Install and Run
 ```bash
 git clone https://github.com/Sanjit-M/rental-radar.git
 cd rental-radar
 pnpm install
-```
 
-### Step 2: Run Development Servers
-You can run the frontend application directly with Vite, or run the Node.js backend server alongside Vite:
-
-```bash
-# Option A: Start Vite frontend (runs on http://localhost:3000 or http://localhost:5173)
+# Frontend dev server
 pnpm dev
 
-# Option B: Start local Node.js API server (runs on http://localhost:3001)
+# Local Node.js API server
 pnpm server
+
+# Full dev stack
+pnpm dev:all
 ```
 
-The frontend dashboard will be accessible at `http://localhost:3000` or `http://localhost:5173`.
-
-### Step 3: Facebook Session Authentication (Optional Scraper Tooling)
-To set up authenticated Facebook session state for the Playwright scraper:
+### Scraper CLI & Facebook Session Auth
+Automated scraping runs through the Go CDP scraper (`bin/radar-scraper`):
 
 ```bash
-# Open interactive browser to log into Facebook
-pnpm auth
+# Build Go scraper
+go build -o bin/radar-scraper ./cmd/radar-scraper
 
-# Export session state to base64 string for GitHub Actions / environment variables
-pnpm auth:export
-
-# Run manual scrape cycle from command line
+# Discover groups, run scrape, and sync to Turso
+pnpm scrape:groups
 pnpm scrape
+pnpm scrape:sync
+
+# Optional: interactive Playwright helpers for bootstrapping/exporting a Facebook session
+pnpm auth
+pnpm auth:export
 ```
 
 ---
 
-## 5. Database Configuration
+## 5. Turso Cloud Database
 
-Rental Radar supports both local file storage and Turso Cloud database instances:
+By default, omitting `TURSO_DATABASE_URL` uses local `file:data/listings.db`. Schema migrations and indexes (`idx_listings_score`, `idx_listings_created_at`, `idx_listings_user_status`) are applied automatically on initialization.
 
-### Local File SQLite
-By default, if `TURSO_DATABASE_URL` is omitted, the application uses `@libsql/client` pointing to `file:data/listings.db`. Schema migrations and indexes are automatically applied on initialization.
-
-### Turso Cloud Database
-1. Install Turso CLI and authenticate:
-   ```bash
-   brew install tursodatabase/tap/turso
-   turso auth signup # or turso auth login
-   ```
-2. Create database and obtain connection details:
-   ```bash
-   turso db create rental-radar
-   turso db show rental-radar --url
-   turso db tokens create rental-radar
-   ```
-3. Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` in your environment.
+For cloud storage with Turso:
+```bash
+brew install tursodatabase/tap/turso
+turso auth login
+turso db create rental-radar
+turso db show rental-radar --url
+turso db tokens create rental-radar
+```
+Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` in your local `.env`, Vercel project environment variables, and GitHub Actions secrets.
 
 ---
 
-## 6. Cloud Deployment & Vercel Hosting
+## 6. Deploy to Vercel
 
-### Deploy to Vercel
-1. Push your code to GitHub.
-2. Navigate to [vercel.com/new](https://vercel.com/new) and import the repository.
-3. Vercel automatically detects Vite settings using the included `vercel.json` and build command:
-   - Build Command: `pnpm build`
-   - Output Directory: `dist`
-4. Under Vercel **Project Settings -> Environment Variables**, add:
-   - `TURSO_DATABASE_URL`: Your Turso cloud database URL.
-   - `TURSO_AUTH_TOKEN`: Your Turso authentication token.
-   - `DASHBOARD_PASSCODE`: Optional passcode for status updates.
-5. Ensure **Settings -> Deployment Protection -> Vercel Authentication** is **Disabled** so that the `/api/listings` endpoints and webhooks can be accessed publicly.
+1. Push changes to GitHub.
+2. Import the repository on Vercel with build command `pnpm build` and output directory `dist`.
+3. Add `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and optional `DASHBOARD_PASSCODE` under **Project Settings -> Environment Variables**.
+4. Disable **Vercel Authentication** under **Settings -> Deployment Protection** if `/api/listings` should be reachable without Vercel login.
 
 ---
 
 ## 7. Testing & Verification
 
-Rental Radar contains a comprehensive Vitest test suite covering domain scoring, peak commute routing, entity extraction, deduplication, server-side pagination, frontend UI components, and end-to-end requirements.
-
-### Run Unit and Integration Tests
 ```bash
+# Full check (Go build/test, self-test parse, tsc, vitest, react-doctor, build)
+pnpm verify
+
+# TypeScript test suite (Vitest)
 pnpm test
-```
 
-### Run Production Build Verification
-```bash
+# Go scraper unit tests
+go test ./...
+
+# Production build and typecheck
 pnpm build
 ```
 
@@ -205,4 +130,4 @@ pnpm build
 
 ## 8. License
 
-Private / MIT License. Developed for automated rental intelligence in Bangalore tech corridors.
+Private / MIT License.
